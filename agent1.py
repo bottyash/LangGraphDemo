@@ -2,10 +2,9 @@ import os, json
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from typing import TypedDict, List
-from langgraph.graph import StateGraph, END
+from langgraph.graph import StateGraph, END, START
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 from langchain_community.tools import DuckDuckGoSearchRun
-from langgraph.prebuilt import tool_node
 
 load_dotenv()
 
@@ -46,4 +45,54 @@ def planner(state: AgentState):
         print(f"  {i+1}. {t}")
 
     return{**state, "tasks": tasks}
-    
+
+
+
+graph = StateGraph(AgentState)
+graph.add_node("planner", planner)
+graph.add_edge(START, "planner")
+graph.add_edge("planner", END)
+
+app = graph.compile()
+
+initial_state : AgentState = {
+    "goal": "Research and summarize the top 3 trends in generative ai for 2025",
+    "tasks": [],
+    "results": [],
+    "critique": "",
+    "approved": False,
+    "iterations": 0
+}
+final_state = app.invoke(initial_state)
+
+for i,(task, result) in enumerate(zip(final_state["tasks"], final_state["results"])):
+    print(f"\n[Task {i+1}] {task}\n{result}")
+
+print(f"\n Completed in {final_state['iterations']} iteration(s)")
+
+
+def executor(state: AgentState):
+    results = []
+    critique_ctx = ""
+    if state["critique"]:
+        critique_ctx = f"Your Previous attempt was rejected. critique:{state['critique']}\n Improve your output accordingly."
+
+    for task in state["tasks"]:
+        system = f"""You are an execution agent. Complete the task below thoroughly. Use web search tool if you need current information.{critique_ctx}."""
+        
+        search_ctx = ""
+        try: 
+            search_result = search.run(task[:100])
+            search_ctx = f"Web result:\n{search_result[:8000]}\n"
+        except: pass
+
+        messages = [
+            SystemMessage(content=system),
+            HumanMessage(content=f"\n{search_ctx}\nTask: {task}")
+        ]
+        result = llm.invoke(messages).content
+        results.append(result)
+        print(f"\n[Executor] Task: {task[:60]}\n{result[:120]}")
+
+    return {**state, "results": results, "iterations": state["iterations"]+1}
+
